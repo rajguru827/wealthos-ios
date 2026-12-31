@@ -259,7 +259,9 @@ struct CategoriesView: View {
         }
         .background(LiquidBackground())
         .refreshable {
-            await model.load(using: auth.api)
+            await auth.api.refreshFromServer {
+                await model.load(using: auth.api)
+            }
             applyDefaultExpansionIfNeeded()
         }
     }
@@ -326,7 +328,9 @@ struct CategoriesView: View {
         .scrollContentBackground(.hidden)
         .background(LiquidBackground())
         .refreshable {
-            await model.load(using: auth.api)
+            await auth.api.refreshFromServer {
+                await model.load(using: auth.api)
+            }
             applyDefaultExpansionIfNeeded()
         }
     }

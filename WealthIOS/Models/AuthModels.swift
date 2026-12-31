@@ -1,6 +1,6 @@
 import Foundation
 
-struct AuthUser: Decodable, Identifiable, Equatable {
+struct AuthUser: Codable, Identifiable, Equatable {
     let id: String
     let name: String
     let email: String

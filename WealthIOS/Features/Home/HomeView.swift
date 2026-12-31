@@ -22,7 +22,9 @@ struct HomeView: View {
             .background(LiquidBackground())
             .toolbar(.hidden, for: .navigationBar)
             .refreshable {
-                await model.load(using: auth.api)
+                await auth.api.refreshFromServer {
+                    await model.load(using: auth.api)
+                }
             }
             .task(id: model.month) {
                 await model.load(using: auth.api)

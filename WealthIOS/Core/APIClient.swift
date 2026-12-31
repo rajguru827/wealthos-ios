@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 private final class SameOriginRedirectDelegate: NSObject, URLSessionTaskDelegate {
@@ -56,11 +57,26 @@ final class APIClient {
 
     private let session: URLSession
     private let keychain = KeychainStore(service: "com.wealthos.ios", account: "access-token")
+    private let responseCache: PersistentAPICache?
     private let encoder = JSONEncoder()
     private let decoder: JSONDecoder
 
     private(set) var accessToken: String?
     var onUnauthenticated: (() -> Void)?
+    private var cacheUserID: String?
+    private var forcedRefreshDepth = 0
+
+    private static let cacheableReadPaths: Set<String> = [
+        "accounts",
+        "categories",
+        "categories/usage",
+        "review/monthly",
+        "subcategories",
+        "subcategories/usage",
+        "transactions",
+    ]
+    private static let cacheFreshnessInterval: TimeInterval = 5 * 60
+    private static let cacheMaximumStaleInterval: TimeInterval = 30 * 24 * 60 * 60
 
     var baseURLString: String {
         get {
@@ -74,7 +90,35 @@ final class APIClient {
 
     var hasAccessToken: Bool { accessToken != nil }
 
-    init() {
+    func setCacheUserID(_ userID: String?) {
+        guard cacheUserID != userID else { return }
+        cacheUserID = userID
+        if let userID {
+            responseCache?.removeEntries(except: userID, serverURL: baseURLString)
+        } else {
+            responseCache?.removeAll()
+        }
+    }
+
+    func setCachedUser(_ user: AuthUser) {
+        setCacheUserID(user.id)
+        responseCache?.saveUser(user, serverURL: baseURLString)
+    }
+
+    func refreshFromServer<T>(_ operation: () async -> T) async -> T {
+        forcedRefreshDepth += 1
+        defer { forcedRefreshDepth -= 1 }
+        return await operation()
+    }
+
+    private func clearCurrentCachedResponses() {
+        guard let cacheUserID else { return }
+        responseCache?.removeAll(userID: cacheUserID, serverURL: baseURLString)
+    }
+
+    init(responseCache: PersistentAPICache? = nil) {
+        self.responseCache = responseCache ?? PersistentAPICache.make()
+
         let configuration = URLSessionConfiguration.default
         configuration.httpCookieStorage = HTTPCookieStorage.shared
         configuration.httpShouldSetCookies = true
@@ -110,6 +154,8 @@ final class APIClient {
         let changed = normalized != baseURLString
         UserDefaults.standard.set(normalized, forKey: Self.baseURLDefaultsKey)
         if changed {
+            responseCache?.removeAll()
+            cacheUserID = nil
             updateAccessToken(nil)
             clearRefreshCookie()
         }
@@ -168,27 +214,50 @@ final class APIClient {
     func restoreSession() async throws -> AuthUser? {
         if accessToken != nil {
             do {
-                return try await me()
+                let user = try await me()
+                setCachedUser(user)
+                return user
             } catch APIError.unauthenticated {
                 return nil
+            } catch let error as APIError where error.isNetworkError {
+                if let cachedUser = restoreCachedUser() {
+                    return cachedUser
+                }
+                throw error
             }
         }
 
         do {
             let response = try await refreshSession()
+            setCachedUser(response.user)
             return response.user
         } catch let error as APIError {
             if case .server(let code, _) = error, code == 401 || code == 403 {
+                clearSessionAndNotify()
                 return nil
             }
             if case .unauthenticated = error {
+                clearSessionAndNotify()
                 return nil
+            }
+            if error.isNetworkError, let cachedUser = restoreCachedUser() {
+                return cachedUser
             }
             throw error
         }
     }
 
+    private func restoreCachedUser() -> AuthUser? {
+        guard let user = responseCache?.cachedUser(serverURL: baseURLString) else {
+            return nil
+        }
+        setCacheUserID(user.id)
+        return user
+    }
+
     func logout() async {
+        responseCache?.removeAll()
+        cacheUserID = nil
         _ = try? await send(
             method: "POST",
             path: "auth/logout",
@@ -506,15 +575,75 @@ final class APIClient {
         body: Data? = nil,
         authorized: Bool = true
     ) async throws -> T {
-        let data = try await send(
-            method: method,
-            path: path,
-            query: query,
-            body: body,
-            authorized: authorized,
-            canRefresh: authorized
-        )
-        return try decode(T.self, from: data)
+        let isRead = method.uppercased() == "GET"
+        let canCache = isRead &&
+            authorized &&
+            Self.cacheableReadPaths.contains(path) &&
+            cacheUserID != nil
+        let cacheKey = canCache ? responseCacheKey(path: path, query: query) : nil
+        var cachedPayload = cacheKey.flatMap { responseCache?.payload(for: $0) }
+
+        if let cacheKey,
+           let freshPayload = cachedPayload,
+           forcedRefreshDepth == 0,
+           Date().timeIntervalSince(freshPayload.savedAt) <= Self.cacheFreshnessInterval {
+            do {
+                return try decode(T.self, from: freshPayload.data)
+            } catch {
+                responseCache?.remove(key: cacheKey)
+                cachedPayload = nil
+            }
+        }
+
+        do {
+            let data = try await send(
+                method: method,
+                path: path,
+                query: query,
+                body: body,
+                authorized: authorized,
+                canRefresh: authorized
+            )
+            if let cacheKey, let cacheUserID {
+                responseCache?.save(
+                    data,
+                    for: cacheKey,
+                    userID: cacheUserID,
+                    serverURL: baseURLString,
+                    now: Date()
+                )
+            } else if !isRead {
+                clearCurrentCachedResponses()
+            }
+            return try decode(T.self, from: data)
+        } catch {
+            let cacheAge = cachedPayload.map { Date().timeIntervalSince($0.savedAt) }
+            guard let cachedPayload,
+                  let apiError = error as? APIError,
+                  apiError.isNetworkError,
+                  let cacheAge,
+                  cacheAge <= Self.cacheMaximumStaleInterval else {
+                throw error
+            }
+            do {
+                return try decode(T.self, from: cachedPayload.data)
+            } catch {
+                if let cacheKey {
+                    responseCache?.remove(key: cacheKey)
+                }
+                throw error
+            }
+        }
+    }
+
+    private func responseCacheKey(path: String, query: [URLQueryItem]) -> String? {
+        guard let userID = cacheUserID,
+              let url = try? buildURL(path: path, query: query) else {
+            return nil
+        }
+        let material = "\(baseURLString)\u{1F}\(userID)\u{1F}\(url.absoluteString)"
+        let digest = SHA256.hash(data: Data(material.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
     }
 
     private func send(
@@ -718,6 +847,8 @@ final class APIClient {
     private func clearSessionAndNotify() {
         updateAccessToken(nil)
         clearRefreshCookie()
+        responseCache?.removeAll()
+        cacheUserID = nil
         onUnauthenticated?()
     }
 

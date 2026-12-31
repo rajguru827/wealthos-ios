@@ -57,6 +57,7 @@ final class AuthStore {
         do {
             let response = try await api.login(email: normalizedEmail, password: password)
             user = response.user
+            api.setCachedUser(response.user)
             phase = .signedIn
         } catch {
             errorMessage = error.localizedDescription
@@ -79,6 +80,7 @@ final class AuthStore {
                 householdName: householdName
             )
             user = response.user
+            api.setCachedUser(response.user)
             phase = .signedIn
         } catch {
             errorMessage = error.localizedDescription
@@ -95,6 +97,7 @@ final class AuthStore {
             let idToken = try await GoogleSignInService.signIn()
             let response = try await api.googleLogin(idToken: idToken)
             user = response.user
+            api.setCachedUser(response.user)
             phase = .signedIn
         } catch GoogleSignInError.cancelled {
             // The user dismissed the Google sheet; no error to show.
@@ -108,6 +111,7 @@ final class AuthStore {
         await api.logout()
         GoogleSignInService.signOut()
         user = nil
+        api.setCacheUserID(nil)
         errorMessage = nil
         phase = .signedOut
         isSubmitting = false
