@@ -44,21 +44,18 @@ struct EmojiPickerView: View {
 
     private let columns = [GridItem(.adaptive(minimum: 46), spacing: 8)]
 
-    private var filteredItems: [EmojiCatalogItem] {
-        EmojiCatalog.items.filter { item in
+    private var groupedFilteredItems: [String: [EmojiCatalogItem]] {
+        let filteredItems = EmojiCatalog.items.filter { item in
             let matchesGroup = selectedGroup == nil || item.group == selectedGroup
             let matchesSearch = searchText.isEmpty ||
                 item.name.localizedCaseInsensitiveContains(searchText) ||
                 item.emoji.localizedCaseInsensitiveContains(searchText)
             return matchesGroup && matchesSearch
         }
+        return Dictionary(grouping: filteredItems, by: \.group)
     }
 
-    private var groupedItems: [String: [EmojiCatalogItem]] {
-        Dictionary(grouping: filteredItems, by: \.group)
-    }
-
-    private var visibleGroups: [String] {
+    private func visibleGroups(in groupedItems: [String: [EmojiCatalogItem]]) -> [String] {
         if searchText.isEmpty, let selectedGroup {
             return [selectedGroup]
         }
@@ -66,6 +63,9 @@ struct EmojiPickerView: View {
     }
 
     var body: some View {
+        let groupedItems = groupedFilteredItems
+        let visibleGroups = visibleGroups(in: groupedItems)
+
         NavigationStack {
             VStack(spacing: 0) {
                 groupPicker
@@ -76,10 +76,10 @@ struct EmojiPickerView: View {
                         systemImage: "face.smiling",
                         description: Text("Use the emoji keyboard to enter an icon.")
                     )
-                } else if filteredItems.isEmpty {
+                } else if groupedItems.isEmpty {
                     ContentUnavailableView.search(text: searchText)
                 } else {
-                    emojiGrid
+                    emojiGrid(groupedItems: groupedItems, visibleGroups: visibleGroups)
                 }
             }
             .background(LiquidBackground())
@@ -110,7 +110,10 @@ struct EmojiPickerView: View {
         .accessibilityLabel("Emoji categories")
     }
 
-    private var emojiGrid: some View {
+    private func emojiGrid(
+        groupedItems: [String: [EmojiCatalogItem]],
+        visibleGroups: [String]
+    ) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
                 ForEach(visibleGroups, id: \.self) { group in

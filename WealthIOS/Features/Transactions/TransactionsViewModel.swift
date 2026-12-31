@@ -84,9 +84,10 @@ final class TransactionsViewModel {
         }
 
         do {
+            async let categoriesRequest = didLoadCategories ? nil : try? await api.categories()
             let response = try await api.transactions(type: targetFilter.type)
             guard filter == targetFilter else { return }
-            if !didLoadCategories, let fetchedCategories = try? await api.categories() {
+            if let fetchedCategories = await categoriesRequest {
                 categories = fetchedCategories
                 didLoadCategories = true
             }

@@ -1,13 +1,10 @@
 import Foundation
 
 enum MoneyFormatter {
+    private static let currencyFormatters = NSCache<NSString, NumberFormatter>()
+
     static func currency(_ paise: Int, currencyCode: String = "INR", signed: Bool = false) -> String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .currency
-        formatter.currencyCode = currencyCode
-        formatter.locale = Locale.current
-        formatter.maximumFractionDigits = 2
-        formatter.minimumFractionDigits = 0
+        let formatter = currencyFormatter(for: currencyCode)
 
         let amount = NSDecimalNumber(value: abs(paise)).dividing(by: NSDecimalNumber(value: 100))
         let formatted = formatter.string(from: amount) ?? "\(currencyCode) \(amount)"
@@ -15,6 +12,23 @@ enum MoneyFormatter {
         if paise < 0 { return "−\(formatted)" }
         if signed && paise > 0 { return "+\(formatted)" }
         return formatted
+    }
+
+    private static func currencyFormatter(for currencyCode: String) -> NumberFormatter {
+        let locale = Locale.current
+        let key = "\(locale.identifier)|\(currencyCode)" as NSString
+        if let formatter = currencyFormatters.object(forKey: key) {
+            return formatter
+        }
+
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .currency
+        formatter.currencyCode = currencyCode
+        formatter.locale = locale
+        formatter.maximumFractionDigits = 2
+        formatter.minimumFractionDigits = 0
+        currencyFormatters.setObject(formatter, forKey: key)
+        return formatter
     }
 
     static func transactionAmount(_ transaction: Transaction) -> String {

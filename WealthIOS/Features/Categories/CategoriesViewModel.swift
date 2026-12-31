@@ -128,10 +128,11 @@ final class CategoriesViewModel {
     }
 
     func sections(for filter: CategoryFilter) -> [CategorySection] {
-        typeOrder.compactMap { type in
+        let visibleCategories = filtered(by: filter)
+        let groupedCategories = Dictionary(grouping: visibleCategories, by: \.resolvedType)
+        return typeOrder.compactMap { type in
             guard filter.type == nil || filter.type == type else { return nil }
-            let items = filtered(by: filter)
-                .filter { $0.resolvedType == type }
+            let items = (groupedCategories[type] ?? [])
                 .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
             return items.isEmpty ? nil : CategorySection(type: type, items: items)
         }
@@ -149,10 +150,12 @@ final class CategoriesViewModel {
         do {
             async let categoriesRequest = api.categories()
             async let subcategoriesRequest = api.subcategories()
-            let loadedUsage = try? await api.categoryUsage()
-            let loadedSubcategoryUsage = try? await api.subcategoryUsage()
+            async let usageRequest = api.categoryUsage()
+            async let subcategoryUsageRequest = api.subcategoryUsage()
             let loadedCategories = try await categoriesRequest
             let loadedSubcategories = try await subcategoriesRequest
+            let loadedUsage = try? await usageRequest
+            let loadedSubcategoryUsage = try? await subcategoryUsageRequest
             categories = loadedCategories
             subcategories = loadedSubcategories
             usage = Dictionary(

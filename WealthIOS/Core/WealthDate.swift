@@ -1,5 +1,27 @@
 import Foundation
 
+private enum DateFormatterCache {
+    private static let formatters = NSCache<NSString, DateFormatter>()
+
+    static func formatter(
+        template: String,
+        locale: Locale = .current,
+        timeZone: TimeZone = .current
+    ) -> DateFormatter {
+        let key = "\(locale.identifier)|\(timeZone.identifier)|\(template)" as NSString
+        if let formatter = formatters.object(forKey: key) {
+            return formatter
+        }
+
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.timeZone = timeZone
+        formatter.setLocalizedDateFormatFromTemplate(template)
+        formatters.setObject(formatter, forKey: key)
+        return formatter
+    }
+}
+
 enum WealthDate {
     private static let fractionalFormatter: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
@@ -75,10 +97,7 @@ enum MonthKey {
 
     static func label(_ key: String) -> String {
         guard let date = date(from: key) else { return key }
-        let formatter = DateFormatter()
-        formatter.locale = Locale.current
-        formatter.setLocalizedDateFormatFromTemplate("MMMM yyyy")
-        return formatter.string(from: date)
+        return DateFormatterCache.formatter(template: "MMMM yyyy").string(from: date)
     }
 
     static func previousMonth(from date: Date = Date()) -> String {
@@ -91,10 +110,10 @@ enum MonthKey {
 
 enum DateDisplay {
     static func dayHeader(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale.current
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.setLocalizedDateFormatFromTemplate("EEE, MMM d")
+        let formatter = DateFormatterCache.formatter(
+            template: "EEE, MMM d",
+            timeZone: TimeZone(secondsFromGMT: 0) ?? .current
+        )
         return formatter.string(from: date)
     }
 }
