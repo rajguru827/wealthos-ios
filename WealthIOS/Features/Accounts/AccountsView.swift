@@ -202,7 +202,9 @@ struct AccountsView: View {
         }
         .background(LiquidBackground())
         .refreshable {
-            await model.load(using: auth.api)
+            await auth.api.refreshFromServer {
+                await model.load(using: auth.api)
+            }
         }
     }
 
@@ -259,7 +261,9 @@ struct AccountsView: View {
         .scrollContentBackground(.hidden)
         .background(LiquidBackground())
         .refreshable {
-            await model.load(using: auth.api)
+            await auth.api.refreshFromServer {
+                await model.load(using: auth.api)
+            }
         }
     }
 

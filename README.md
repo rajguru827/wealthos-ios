@@ -82,6 +82,14 @@ Local HTTP is allowed via `NSAllowsLocalNetworking`; the API server must be boun
 - Requests include the `x-requested-with: wealthos` CSRF header required by refresh/logout.
 - Automatic refresh runs once on `401`, then retries the original request.
 
+## Local API cache
+
+- Accounts, categories, category usage, subcategories, transactions, and monthly reviews are cached in an app-private SwiftData store.
+- Fresh entries are reused for five minutes; when the network is unavailable, entries up to 30 days old can be shown as a fallback.
+- A cached user profile lets a previously authenticated session open offline; server writes still require a connection.
+- Pull-to-refresh forces a server fetch, and successful writes invalidate the signed-in user's cached responses.
+- Cache entries are scoped to the API server and signed-in user, stored with complete file protection, excluded from backups, and not synced with CloudKit. Signing out or changing servers clears the cache.
+
 ## API endpoints used
 
 - `POST /auth/login`, `POST /auth/register`, `POST /auth/google`, `POST /auth/refresh`, `POST /auth/logout`, `GET /auth/me`
